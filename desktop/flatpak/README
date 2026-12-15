@@ -8,6 +8,13 @@ different versions. And it has been designed from the ground up with
 security in mind, so that apps are isolated from each other and from
 the host system.
 
+The flatpak system helper needs a 'flatpak' user and group, which must
+exist before running the SlackBuild:
+
+  # groupadd -g 372 flatpak
+  # useradd -u 372 -g flatpak -d / -s /bin/false \
+      -c 'Flatpak system helper' flatpak
+
 You can find many apps already available on https://flathub.org/
 Add flathub for system and your user's home folder with:
 
