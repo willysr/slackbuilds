@@ -2,7 +2,7 @@
 
 # Slackware build script for flatpak
 
-# Copyright 2017, 2018, 2019 Vincent Batts <vbatts@hashbangbash.com>
+# Copyright 2017, 2018, 2019, 2022, 2026 Vincent Batts <vbatts@hashbangbash.com>
 # All rights reserved.
 #
 # Redistribution and use of this script, with or without modification, is
@@ -28,7 +28,7 @@
 cd $(dirname $0) ; CWD=$(pwd)
 
 PRGNAM=flatpak
-VERSION=${VERSION:-1.12.7}
+VERSION=${VERSION:-1.18.6}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
@@ -44,6 +44,17 @@ fi
 if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
   echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
   exit 0
+fi
+
+# flatpak-system-helper drops privileges to this user for revokefs-fuse
+# when deploying system-wide installs.
+# For slackbuilds.org, assigned flatpak UID/GID is 372.
+# See http://slackbuilds.org/uid_gid.txt
+if ! getent group flatpak &>/dev/null || ! getent passwd flatpak &>/dev/null; then
+  echo "  You must have a 'flatpak' user and group to run this script."
+  echo "    # groupadd -g 372 flatpak"
+  echo "    # useradd -u 372 -g flatpak -d / -s /bin/false -c 'Flatpak system helper' flatpak"
+  exit 1
 fi
 
 TMP=${TMP:-/tmp/SBo}
@@ -79,30 +90,52 @@ find -L . \
  \( -perm 666 -o -perm 664 -o -perm 640 -o -perm 600 -o -perm 444 \
   -o -perm 440 -o -perm 400 \) -exec chmod 644 {} \+
 
-CFLAGS="$SLKCFLAGS" \
-CXXFLAGS="$SLKCFLAGS" \
-./configure \
-  --prefix=/usr \
-  --libdir=/usr/lib${LIBDIRSUFFIX} \
-  --sysconfdir=/etc \
-  --localstatedir=/var \
-  --mandir=/usr/man \
-  --docdir=/usr/doc/$PRGNAM-$VERSION \
-  --build=$ARCH-slackware-linux \
-  --with-system-bubblewrap
+# bubblewrap and xdg-dbus-proxy are only shipped as meson wrap files,
+# which would be downloaded at build time. Use the system copies instead,
+# and refuse to download any subproject.
+mkdir build
+cd build
+  CFLAGS="$SLKCFLAGS" \
+  CXXFLAGS="$SLKCFLAGS" \
+  meson setup .. \
+    --buildtype=release \
+    --wrap-mode=nodownload \
+    --prefix=/usr \
+    --libdir=/usr/lib${LIBDIRSUFFIX} \
+    --libexecdir=/usr/libexec \
+    --sysconfdir=/etc \
+    --localstatedir=/var \
+    --mandir=/usr/man \
+    -Ddocdir=/usr/doc/$PRGNAM-$VERSION \
+    -Dstrip=true \
+    -Dsystem_bubblewrap=bwrap \
+    -Dsystem_dbus_proxy=xdg-dbus-proxy \
+    -Dsystemd=disabled \
+    -Dselinux_module=disabled \
+    -Dmalcontent=disabled \
+    -Dgtkdoc=disabled \
+    -Ddocbook_docs=disabled \
+    -Dtests=false \
+    -Dinstalled_tests=false
+  "${NINJA:=ninja}"
+  DESTDIR=$PKG $NINJA install
+cd ..
 
-make
-make install-strip DESTDIR=$PKG
+# systemd units, generators, sysusers.d and tmpfiles.d are installed
+# unconditionally and are of no use on Slackware.
+rm -rf $PKG/usr/lib/systemd $PKG/usr/lib/sysusers.d $PKG/usr/lib/tmpfiles.d
+rmdir --ignore-fail-on-non-empty $PKG/usr/lib
 
-gzip -9 $PKG/usr/man/man*/*
+# Man pages are only built when the DocBook XSL stylesheets are installed.
+if [ -d $PKG/usr/man ]; then
+  find $PKG/usr/man -type f -exec gzip -9 {} \;
+  for i in $( find $PKG/usr/man -type l ) ; do ln -s $( readlink $i ).gz $i.gz ; rm $i ; done
+fi
 
-# Don't ship .la files:
-rm -f $PKG/{,usr/}lib${LIBDIRSUFFIX}/*.la
-
-chmod +x $PKG/etc/profile.d/flatpak.sh
+chmod +x $PKG/etc/profile.d/flatpak.sh $PKG/etc/profile.d/flatpak.csh
 
 mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION
-cp -a README.md COPYING NEWS $PKG/usr/doc/$PRGNAM-$VERSION
+cp -a README.md CONTRIBUTING.md SECURITY.md COPYING NEWS $PKG/usr/doc/$PRGNAM-$VERSION
 cat $CWD/README >  $PKG/usr/doc/$PRGNAM-$VERSION/README.SBo
 cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
 
